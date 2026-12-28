@@ -14,6 +14,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -57,6 +59,15 @@ class MainActivity : ComponentActivity() {
     private var isListening by mutableStateOf(false)
     private var speechRecognizer: SpeechRecognizer? = null
     private var pendingVoiceLanguage = "fa-IR"
+    private var activityVisible = false
+    private var autoVoiceEnabled = true
+    private val voiceHandler = Handler(Looper.getMainLooper())
+    private val restartVoice = Runnable {
+        if (autoVoiceEnabled && activityVisible &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startVoiceRecognition(pendingVoiceLanguage)
+        }
+    }
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -77,7 +88,7 @@ class MainActivity : ComponentActivity() {
     private val microphonePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startVoiceRecognition(pendingVoiceLanguage)
+        if (granted && activityVisible) startVoiceRecognition(pendingVoiceLanguage)
         else voiceStatus = "اجازه میکروفون داده نشد"
     }
 
@@ -91,7 +102,14 @@ class MainActivity : ComponentActivity() {
             }
             BudsScreen(
                 isEnglish = isEnglish,
-                onLanguageChange = { isEnglish = it },
+                onLanguageChange = {
+                    isEnglish = it
+                    pendingVoiceLanguage = if (it) "en-US" else "fa-IR"
+                    if (permissionGranted && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        voiceHandler.removeCallbacks(restartVoice)
+                        startVoiceRecognition(pendingVoiceLanguage)
+                    }
+                },
                 pairedCount = pairedCount,
                 headsetConnected = headsetConnected,
                 permissionGranted = permissionGranted,
@@ -100,13 +118,16 @@ class MainActivity : ComponentActivity() {
                 onMediaCommand = { command -> dispatchMediaCommand(command) },
                 voiceStatus = if (isEnglish) translateVoiceStatus(voiceStatus) else voiceStatus,
                 isListening = isListening,
-                onVoiceClick = { requestVoiceCommand(isEnglish) }
             )
         }
     }
 
     override fun onStart() {
         super.onStart()
+        activityVisible = true
+        if (autoVoiceEnabled && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && speechRecognizer == null) {
+            startVoiceRecognition(pendingVoiceLanguage)
+        }
         val filter = IntentFilter().apply {
             addAction(BluetoothDeviceAction.CONNECTED)
             addAction(BluetoothDeviceAction.DISCONNECTED)
@@ -118,8 +139,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        activityVisible = false
+        voiceHandler.removeCallbacks(restartVoice)
         runCatching { unregisterReceiver(bluetoothReceiver) }
         speechRecognizer?.cancel()
+        speechRecognizer?.destroy()
+        speechRecognizer = null
         isListening = false
         super.onStop()
     }
@@ -141,12 +166,6 @@ class MainActivity : ComponentActivity() {
 
     private fun requestVoiceCommand(isEnglish: Boolean) {
         pendingVoiceLanguage = if (isEnglish) "en-US" else "fa-IR"
-        if (isListening) {
-            speechRecognizer?.cancel()
-            isListening = false
-            voiceStatus = "شنیدن متوقف شد"
-            return
-        }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED) {
             startVoiceRecognition(pendingVoiceLanguage)
@@ -174,16 +193,23 @@ class MainActivity : ComponentActivity() {
                     override fun onEndOfSpeech() { isListening = false }
                     override fun onError(error: Int) {
                         isListening = false
-                        voiceStatus = if (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                            "متوجه فرمان نشدم؛ دوباره تلاش کن"
-                        } else "تشخیص صدا ناموفق بود؛ دوباره تلاش کن"
+                        voiceStatus = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "منتظر فرمان صوتی…"
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "اجازه میکروفون داده نشده"
+                            else -> "اتصال تشخیص گفتار در حال بازیابی…"
+                        }
+                        if (error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                            voiceHandler.removeCallbacks(restartVoice)
+                            voiceHandler.postDelayed(restartVoice, 900)
+                        }
                     }
                     override fun onResults(results: Bundle?) {
                         isListening = false
                         val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull().orEmpty()
                         handleVoiceCommand(spoken)
+                        voiceHandler.removeCallbacks(restartVoice)
+                        voiceHandler.postDelayed(restartVoice, 700)
                     }
                     override fun onPartialResults(partialResults: Bundle?) { }
                     override fun onEvent(eventType: Int, params: Bundle?) { }
@@ -199,7 +225,9 @@ class MainActivity : ComponentActivity() {
             }
         }.onFailure {
             isListening = false
-            voiceStatus = "شروع تشخیص صدا ممکن نشد"
+            voiceStatus = "شروع تشخیص صدا ممکن نشد؛ تلاش مجدد…"
+            voiceHandler.removeCallbacks(restartVoice)
+            voiceHandler.postDelayed(restartVoice, 1500)
         }
     }
 
@@ -290,7 +318,6 @@ private fun BudsScreen(
     onMediaCommand: (String) -> Unit,
     voiceStatus: String,
     isListening: Boolean,
-    onVoiceClick: () -> Unit
 ) {
     val title = if (isEnglish) "SILVER BUDS" else "سیلور بادز"
     val pairedLabel = if (isEnglish) "Paired devices" else "دستگاه جفت‌شده"
@@ -306,8 +333,7 @@ private fun BudsScreen(
     val playPause = if (isEnglish) "Play / Pause" else "پخش / توقف"
     val next = if (isEnglish) "Next" else "بعدی"
     val voiceTitle = if (isEnglish) "Voice assistant" else "دستیار صوتی"
-    val micLabel = if (isEnglish) "Tap to speak" else "دستیار صوتی خودکار فعال می‌شود"
-    val listeningLabel = if (isEnglish) "Listening… tap to cancel" else "در حال شنیدن… برای لغو لمس کن"
+    val micLabel = if (isEnglish) "Always-on voice commands" else "فرمان صوتی همیشه فعال"
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Night, surface = Color(0xFF151629), primary = Purple, secondary = Cyan
@@ -367,18 +393,16 @@ private fun BudsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(voiceTitle, color = Color.White, fontSize = 18.sp)
-                        FilledIconButton(
-                            onClick = onVoiceClick,
-                            modifier = Modifier.size(76.dp),
-                            shape = CircleShape,
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = if (isListening) Color(0xFFB8325C) else Purple,
-                                contentColor = Color.White
-                            )
+                        Box(
+                            modifier = Modifier.size(76.dp).background(
+                                if (isListening) Color(0xFFB8325C) else Purple,
+                                CircleShape
+                            ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(if (isListening) Icons.Default.MusicNote else Icons.Default.Headphones, contentDescription = micLabel, modifier = Modifier.size(34.dp))
+                            Icon(Icons.Default.Headphones, contentDescription = micLabel, tint = Color.White, modifier = Modifier.size(34.dp))
                         }
-                        Text(if (isListening) listeningLabel else micLabel, color = Cyan, fontSize = 12.sp)
+                        Text(micLabel, color = Cyan, fontSize = 12.sp)
                         Text(voiceStatus, color = Color.LightGray, fontSize = 12.sp)
                         Text(
                             if (isEnglish) "Say: stop or pause, resume or play, next song, previous song" else "بگو: استپ، ادامه، آهنگ بعدی، آهنگ قبلی",
