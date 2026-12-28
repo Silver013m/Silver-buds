@@ -30,12 +30,10 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -375,7 +373,7 @@ private fun BudsScreen(
                                 contentColor = Color.White
                             )
                         ) {
-                            Icon(if (isListening) Stop else Mic, contentDescription = micLabel, modifier = Modifier.size(34.dp))
+                            Icon(if (isListening) Icons.Default.MusicNote else Icons.Default.Headphones, contentDescription = micLabel, modifier = Modifier.size(34.dp))
                         }
                         Text(if (isListening) listeningLabel else micLabel, color = Cyan, fontSize = 12.sp)
                         Text(voiceStatus, color = Color.LightGray, fontSize = 12.sp)
