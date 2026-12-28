@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
@@ -90,7 +92,7 @@ private fun BudsScreen(
     onRefresh: () -> Unit
 ) {
     val title = if (isEnglish) "SILVER BUDS" else "سیلور بادز"
-    val connected = if (isEnglish) "Bluetooth devices paired" else "دستگاه بلوتوث جفت‌شده"
+    val pairedLabel = if (isEnglish) "Paired devices" else "دستگاه جفت‌شده"
     val scan = if (isEnglish) "Refresh devices" else "به‌روزرسانی دستگاه‌ها"
     val battery = if (isEnglish) "Battery status" else "وضعیت باتری"
     val unavailable = if (isEnglish) "Not reported by this device" else "از طرف هندزفری گزارش نمی‌شود"
@@ -106,7 +108,10 @@ private fun BudsScreen(
                 Brush.verticalGradient(listOf(Color(0xFF17112D), Night, Color(0xFF080D1C)))
             ).padding(20.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(title, color = Color.White, fontSize = 25.sp)
@@ -130,7 +135,7 @@ private fun BudsScreen(
                     ) {
                         Icon(Icons.Default.Headphones, null, tint = Purple, modifier = Modifier.size(76.dp))
                         Text(if (isEnglish) "Your earbuds" else "هندزفری شما", color = Color.White, fontSize = 21.sp)
-                        Text(if (pairedCount > 0) "$pairedCount $connected" else if (isEnglish) "No paired devices found" else "دستگاه جفت‌شده‌ای پیدا نشد",
+                        Text(if (pairedCount > 0) "$pairedCount $pairedLabel" else if (isEnglish) "No paired devices found" else "دستگاه جفت‌شده‌ای پیدا نشد",
                             color = Cyan)
                         Text(hint, color = Color.LightGray, fontSize = 12.sp)
                         Button(onClick = { if (!permissionGranted) onRequestPermission() else onRefresh() }) {
@@ -146,7 +151,6 @@ private fun BudsScreen(
                     if (isEnglish) "Equalizer controls will be added in the next stage." else "کنترل‌های اکولایزر در مرحله بعد اضافه می‌شوند.")
                 InfoCard(Icons.Default.MusicNote, controls,
                     if (isEnglish) "Playback controls will be connected to Android media sessions." else "کنترل پخش به نشست‌های رسانه‌ای اندروید متصل می‌شود.")
-                Spacer(Modifier.weight(1f))
                 Text("SILVER BUDS • v0.1.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
