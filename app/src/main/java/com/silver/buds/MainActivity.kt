@@ -5,6 +5,8 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothProfile
 import android.media.AudioManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -61,6 +63,8 @@ class MainActivity : ComponentActivity() {
     private var pendingVoiceLanguage = "fa-IR"
     private var activityVisible = false
     private var autoVoiceEnabled = true
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { }
     private val voiceHandler = Handler(Looper.getMainLooper())
     private val restartVoice = Runnable {
         if (autoVoiceEnabled && activityVisible &&
@@ -146,6 +150,7 @@ class MainActivity : ComponentActivity() {
         speechRecognizer?.destroy()
         speechRecognizer = null
         isListening = false
+        releaseVoiceAudioFocus()
         super.onStop()
     }
 
@@ -174,12 +179,36 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestVoiceAudioFocus() {
+        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAcceptsDelayedFocusGain(false)
+            .setOnAudioFocusChangeListener(audioFocusListener)
+            .build()
+        audioFocusRequest = request
+        audioManager.requestAudioFocus(request)
+    }
+
+    private fun releaseVoiceAudioFocus() {
+        val request = audioFocusRequest ?: return
+        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        audioManager.abandonAudioFocusRequest(request)
+        audioFocusRequest = null
+    }
+
     private fun startVoiceRecognition(languageTag: String) {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             voiceStatus = "تشخیص گفتار در این گوشی پشتیبانی نمی‌شود"
             return
         }
         runCatching {
+            requestVoiceAudioFocus()
             speechRecognizer?.destroy()
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).also { recognizer ->
                 recognizer.setRecognitionListener(object : RecognitionListener {
@@ -193,6 +222,7 @@ class MainActivity : ComponentActivity() {
                     override fun onEndOfSpeech() { isListening = false }
                     override fun onError(error: Int) {
                         isListening = false
+                        releaseVoiceAudioFocus()
                         voiceStatus = when (error) {
                             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "منتظر فرمان صوتی…"
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "اجازه میکروفون داده نشده"
@@ -205,6 +235,7 @@ class MainActivity : ComponentActivity() {
                     }
                     override fun onResults(results: Bundle?) {
                         isListening = false
+                        releaseVoiceAudioFocus()
                         val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull().orEmpty()
                         handleVoiceCommand(spoken)
@@ -224,6 +255,7 @@ class MainActivity : ComponentActivity() {
                 recognizer.startListening(intent)
             }
         }.onFailure {
+            releaseVoiceAudioFocus()
             isListening = false
             voiceStatus = "شروع تشخیص صدا ممکن نشد؛ تلاش مجدد…"
             voiceHandler.removeCallbacks(restartVoice)
@@ -333,7 +365,7 @@ private fun BudsScreen(
     val playPause = if (isEnglish) "Play / Pause" else "پخش / توقف"
     val next = if (isEnglish) "Next" else "بعدی"
     val voiceTitle = if (isEnglish) "Voice assistant" else "دستیار صوتی"
-    val micLabel = if (isEnglish) "Always-on voice commands" else "فرمان صوتی همیشه فعال"
+    val micLabel = if (isEnglish) "Voice commands • music may duck while listening" else "فرمان صوتی؛ هنگام شنود صدای موسیقی ممکن است کم شود"
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Night, surface = Color(0xFF151629), primary = Purple, secondary = Cyan
@@ -441,7 +473,7 @@ private fun BudsScreen(
                         Text(mediaHint, color = Color.LightGray, fontSize = 11.sp)
                     }
                 }
-                Text("SILVER BUDS • v0.5.2", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("SILVER BUDS • v0.6.1", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
