@@ -5,7 +5,9 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothProfile
 import android.media.AudioManager
-import android.view.KeyEvent
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -13,6 +15,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,10 +30,12 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,6 +55,9 @@ class MainActivity : ComponentActivity() {
     private var pairedCount by mutableIntStateOf(0)
     private var headsetConnected by mutableStateOf(false)
     private var permissionGranted by mutableStateOf(false)
+    private var voiceStatus by mutableStateOf("برای فرمان صوتی، میکروفون را لمس کن")
+    private var isListening by mutableStateOf(false)
+    private var speechRecognizer: SpeechRecognizer? = null
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -67,6 +75,13 @@ class MainActivity : ComponentActivity() {
         if (granted) refreshPairedDevices()
     }
 
+    private val microphonePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startVoiceRecognition()
+        else voiceStatus = "اجازه میکروفون داده نشد"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         checkBluetoothPermission()
@@ -80,7 +95,10 @@ class MainActivity : ComponentActivity() {
                 permissionGranted = permissionGranted,
                 onRequestPermission = { checkBluetoothPermission() },
                 onRefresh = { refreshPairedDevices() },
-                onMediaCommand = { command -> dispatchMediaCommand(command) }
+                onMediaCommand = { command -> dispatchMediaCommand(command) },
+                voiceStatus = if (isEnglish) translateVoiceStatus(voiceStatus) else voiceStatus,
+                isListening = isListening,
+                onVoiceClick = { requestVoiceCommand() }
             )
         }
     }
@@ -99,7 +117,114 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         runCatching { unregisterReceiver(bluetoothReceiver) }
+        speechRecognizer?.cancel()
+        isListening = false
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        super.onDestroy()
+    }
+
+    private fun translateVoiceStatus(status: String): String = when {
+        status.contains("گوش می‌دهد") -> "Listening… say a command"
+        status.contains("اجازه میکروفون") -> "Microphone permission denied"
+        status.contains("پشتیبانی") -> "Speech recognition is unavailable"
+        status.contains("متوجه") -> "Command not recognized"
+        status.contains("اجرا شد") -> status.substringBefore("؛")
+        else -> "Tap the microphone and speak"
+    }
+
+    private fun requestVoiceCommand() {
+        if (isListening) {
+            speechRecognizer?.cancel()
+            isListening = false
+            voiceStatus = "شنیدن متوقف شد"
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED) {
+            startVoiceRecognition()
+        } else {
+            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun startVoiceRecognition() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            voiceStatus = "تشخیص گفتار در این گوشی پشتیبانی نمی‌شود"
+            return
+        }
+        runCatching {
+            speechRecognizer?.destroy()
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).also { recognizer ->
+                recognizer.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        isListening = true
+                        voiceStatus = "گوش می‌دهد؛ فرمانت را بگو"
+                    }
+                    override fun onBeginningOfSpeech() { }
+                    override fun onRmsChanged(rmsdB: Float) { }
+                    override fun onBufferReceived(buffer: ByteArray?) { }
+                    override fun onEndOfSpeech() { isListening = false }
+                    override fun onError(error: Int) {
+                        isListening = false
+                        voiceStatus = if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                            "متوجه فرمان نشدم؛ دوباره تلاش کن"
+                        } else "تشخیص صدا ناموفق بود؛ دوباره تلاش کن"
+                    }
+                    override fun onResults(results: Bundle?) {
+                        isListening = false
+                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull().orEmpty()
+                        handleVoiceCommand(spoken)
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) { }
+                    override fun onEvent(eventType: Int, params: Bundle?) { }
+                })
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                }
+                recognizer.startListening(intent)
+            }
+        }.onFailure {
+            isListening = false
+            voiceStatus = "شروع تشخیص صدا ممکن نشد"
+        }
+    }
+
+    private fun handleVoiceCommand(raw: String) {
+        val phrase = raw.lowercase()
+            .replace('ي', 'ی')
+            .replace('ى', 'ی')
+            .replace('ك', 'ک')
+            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .trim()
+        val command = when {
+            listOf("استپ", "توقف", "قطع پخش", "پخش را متوقف", "آهنگ را متوقف").any { phrase.contains(it) } -> "stop"
+            listOf("ادامه", "ادامه بده", "پخش", "پخش کن", "از سر بگیر").any { phrase.contains(it) } -> "play"
+            listOf("آهنگ بعدی", "بعدی", "بعدش", "بعد").any { phrase.contains(it) } -> "next"
+            listOf("آهنگ قبلی", "قبلی", "قبل").any { phrase.contains(it) } -> "previous"
+            else -> null
+        }
+        if (command == null) {
+            voiceStatus = if (raw.isBlank()) "صدایی دریافت نشد؛ دوباره تلاش کن" else "متوجه فرمان «$raw» نشدم"
+            return
+        }
+        dispatchMediaCommand(command)
+        voiceStatus = when (command) {
+            "stop" -> "فرمان توقف اجرا شد؛ تشخیص: $raw"
+            "play" -> "فرمان ادامه پخش اجرا شد؛ تشخیص: $raw"
+            "next" -> "فرمان آهنگ بعدی اجرا شد؛ تشخیص: $raw"
+            else -> "فرمان آهنگ قبلی اجرا شد؛ تشخیص: $raw"
+        }
     }
 
     private fun checkBluetoothPermission() {
@@ -118,6 +243,8 @@ class MainActivity : ComponentActivity() {
     private fun dispatchMediaCommand(command: String) {
         val keyCode = when (command) {
             "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+            "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
             "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
             "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
             else -> return
@@ -157,7 +284,10 @@ private fun BudsScreen(
     permissionGranted: Boolean,
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
-    onMediaCommand: (String) -> Unit
+    onMediaCommand: (String) -> Unit,
+    voiceStatus: String,
+    isListening: Boolean,
+    onVoiceClick: () -> Unit
 ) {
     val title = if (isEnglish) "SILVER BUDS" else "سیلور بادز"
     val pairedLabel = if (isEnglish) "Paired devices" else "دستگاه جفت‌شده"
@@ -172,6 +302,9 @@ private fun BudsScreen(
     val previous = if (isEnglish) "Previous" else "قبلی"
     val playPause = if (isEnglish) "Play / Pause" else "پخش / توقف"
     val next = if (isEnglish) "Next" else "بعدی"
+    val voiceTitle = if (isEnglish) "Voice assistant" else "دستیار صوتی"
+    val micLabel = if (isEnglish) "Tap to speak" else "برای صحبت لمس کن"
+    val listeningLabel = if (isEnglish) "Listening… tap to cancel" else "در حال شنیدن… برای لغو لمس کن"
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Night, surface = Color(0xFF151629), primary = Purple, secondary = Cyan
@@ -220,6 +353,37 @@ private fun BudsScreen(
                     }
                 }
 
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xDD17192D)),
+                    shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(voiceTitle, color = Color.White, fontSize = 18.sp)
+                        FilledIconButton(
+                            onClick = onVoiceClick,
+                            modifier = Modifier.size(76.dp),
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = if (isListening) Color(0xFFB8325C) else Purple,
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Icon(if (isListening) Stop else Mic, contentDescription = micLabel, modifier = Modifier.size(34.dp))
+                        }
+                        Text(if (isListening) listeningLabel else micLabel, color = Cyan, fontSize = 12.sp)
+                        Text(voiceStatus, color = Color.LightGray, fontSize = 12.sp)
+                        Text(
+                            if (isEnglish) "Say: stop, resume, next song, previous song" else "بگو: استپ، ادامه، آهنگ بعدی، آهنگ قبلی",
+                            color = Color.Gray, fontSize = 11.sp
+                        )
+                    }
+                }
+
                 InfoCard(Icons.Default.Equalizer, equalizer,
                     if (isEnglish) "Equalizer controls will be added in the next stage." else "کنترل‌های اکولایزر در مرحله بعد اضافه می‌شوند.")
 
@@ -243,41 +407,21 @@ private fun BudsScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            MediaControl(
-                                icon = Icons.Default.SkipPrevious,
-                                label = previous,
-                                onClick = { onMediaCommand("previous") },
-                                prominent = false
-                            )
-                            MediaControl(
-                                icon = Icons.Default.PlayArrow,
-                                label = playPause,
-                                onClick = { onMediaCommand("play_pause") },
-                                prominent = true
-                            )
-                            MediaControl(
-                                icon = Icons.Default.SkipNext,
-                                label = next,
-                                onClick = { onMediaCommand("next") },
-                                prominent = false
-                            )
+                            MediaControl(Icons.Default.SkipPrevious, previous, { onMediaCommand("previous") }, false)
+                            MediaControl(Icons.Default.PlayArrow, playPause, { onMediaCommand("play_pause") }, true)
+                            MediaControl(Icons.Default.SkipNext, next, { onMediaCommand("next") }, false)
                         }
                         Text(mediaHint, color = Color.LightGray, fontSize = 11.sp)
                     }
                 }
-                Text("SILVER BUDS • v0.4.2", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("SILVER BUDS • v0.5.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
 }
 
 @Composable
-private fun MediaControl(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    prominent: Boolean
-) {
+private fun MediaControl(icon: ImageVector, label: String, onClick: () -> Unit, prominent: Boolean) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilledIconButton(
             onClick = onClick,
