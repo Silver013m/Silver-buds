@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
     private var pairedCount by mutableIntStateOf(0)
     private var headsetConnected by mutableStateOf(false)
     private var permissionGranted by mutableStateOf(false)
-    private var voiceStatus by mutableStateOf("برای فرمان صوتی، میکروفون را لمس کن")
+    private var voiceStatus by mutableStateOf("دستیار صوتی هنگام ورود به برنامه فعال می‌شود")
     private var isListening by mutableStateOf(false)
     private var speechRecognizer: SpeechRecognizer? = null
     private var pendingVoiceLanguage = "fa-IR"
@@ -86,6 +86,9 @@ class MainActivity : ComponentActivity() {
         checkBluetoothPermission()
         setContent {
             var isEnglish by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                requestVoiceCommand(isEnglish)
+            }
             BudsScreen(
                 isEnglish = isEnglish,
                 onLanguageChange = { isEnglish = it },
@@ -303,7 +306,7 @@ private fun BudsScreen(
     val playPause = if (isEnglish) "Play / Pause" else "پخش / توقف"
     val next = if (isEnglish) "Next" else "بعدی"
     val voiceTitle = if (isEnglish) "Voice assistant" else "دستیار صوتی"
-    val micLabel = if (isEnglish) "Tap to speak" else "برای صحبت لمس کن"
+    val micLabel = if (isEnglish) "Tap to speak" else "دستیار صوتی خودکار فعال می‌شود"
     val listeningLabel = if (isEnglish) "Listening… tap to cancel" else "در حال شنیدن… برای لغو لمس کن"
 
     MaterialTheme(colorScheme = darkColorScheme(
@@ -414,7 +417,7 @@ private fun BudsScreen(
                         Text(mediaHint, color = Color.LightGray, fontSize = 11.sp)
                     }
                 }
-                Text("SILVER BUDS • v0.5.1", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("SILVER BUDS • v0.5.2", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
