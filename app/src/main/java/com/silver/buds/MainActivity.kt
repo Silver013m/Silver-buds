@@ -4,6 +4,11 @@ import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothProfile
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.SearchManager
+import android.provider.MediaStore
 import android.media.AudioManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -64,6 +69,7 @@ class MainActivity : ComponentActivity() {
     private var activityVisible = false
     private var autoVoiceEnabled = true
     private var microphonePermissionRequested = false
+    private var previousMusicVolume = -1
     private var audioFocusRequest: AudioFocusRequest? = null
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { }
     private val voiceHandler = Handler(Looper.getMainLooper())
@@ -280,9 +286,36 @@ class MainActivity : ComponentActivity() {
             .replace('ك', 'ک')
             .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
             .trim()
+        when {
+            listOf("صدا رو زیاد", "صدا را زیاد", "بلندتر", "زیاد کن صدا", "volume up", "turn up the volume", "louder").any { phrase.contains(it) } -> {
+                adjustMusicVolume(AudioManager.ADJUST_RAISE)
+                voiceStatus = "صدای موسیقی بیشتر شد؛ تشخیص: $raw"
+                return
+            }
+            listOf("صدا رو کم", "صدا را کم", "کمتر", "کم کن صدا", "volume down", "turn down the volume", "quieter").any { phrase.contains(it) } -> {
+                adjustMusicVolume(AudioManager.ADJUST_LOWER)
+                voiceStatus = "صدای موسیقی کمتر شد؛ تشخیص: $raw"
+                return
+            }
+            listOf("بی صدا", "قطع صدا", "صدا رو قطع", "mute", "mute volume").any { phrase.contains(it) } -> {
+                muteMusic()
+                voiceStatus = "صدای موسیقی بی‌صدا شد؛ تشخیص: $raw"
+                return
+            }
+            listOf("وصل صدا", "صدا رو وصل", "لغو بی صدا", "unmute", "unmute volume").any { phrase.contains(it) } -> {
+                unmuteMusic()
+                voiceStatus = "صدای موسیقی وصل شد؛ تشخیص: $raw"
+                return
+            }
+        }
+        val songQuery = extractSongQuery(phrase)
+        if (!songQuery.isNullOrBlank()) {
+            playSongFromSearch(songQuery)
+            return
+        }
         val command = when {
             listOf("استپ", "توقف", "قطع پخش", "پخش را متوقف", "آهنگ را متوقف", "stop", "pause", "stop music").any { phrase.contains(it) } -> "stop"
-            listOf("ادامه", "ادامه بده", "پخش", "پخش کن", "از سر بگیر", "resume", "continue", "play", "play music").any { phrase.contains(it) } -> "play"
+            listOf("ادامه", "ادامه بده", "از سر بگیر", "resume", "continue", "play music").any { phrase == it || phrase.contains(it) } -> "play"
             listOf("آهنگ بعدی", "بعدی", "بعدش", "بعد", "next", "next song", "skip").any { phrase.contains(it) } -> "next"
             listOf("آهنگ قبلی", "قبلی", "قبل", "previous", "previous song", "go back").any { phrase.contains(it) } -> "previous"
             else -> null
@@ -298,6 +331,47 @@ class MainActivity : ComponentActivity() {
             "next" -> "فرمان آهنگ بعدی اجرا شد؛ تشخیص: $raw"
             else -> "فرمان آهنگ قبلی اجرا شد؛ تشخیص: $raw"
         }
+    }
+
+    private fun adjustMusicVolume(direction: Int) {
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+    }
+
+    private fun muteMusic() {
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (current > 0) previousMusicVolume = current
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, AudioManager.FLAG_SHOW_UI)
+    }
+
+    private fun unmuteMusic() {
+        val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val restore = if (previousMusicVolume > 0) previousMusicVolume else maxOf(1, max / 2)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, restore.coerceAtMost(max), AudioManager.FLAG_SHOW_UI)
+        previousMusicVolume = -1
+    }
+
+    private fun extractSongQuery(phrase: String): String? {
+        val patterns = listOf(
+            Regex("^(?:پخش آهنگ|آهنگ)\\s+(.+?)\\s+(?:رو|را)?\\s*(?:پخش کن|اجرا کن)$"),
+            Regex("^play\\s+(?:song\\s+)?(.+)$"),
+            Regex("^پخش\\s+(.+)$")
+        )
+        return patterns.firstNotNullOfOrNull { pattern ->
+            pattern.find(phrase)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    private fun playSongFromSearch(query: String) {
+        val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+            putExtra(SearchManager.QUERY, query)
+            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+        }
+        runCatching { startActivity(intent) }
+            .onSuccess { voiceStatus = "درخواست پخش «$query» به برنامه موسیقی ارسال شد" }
+            .onFailure { voiceStatus = "برنامه‌ای برای جست‌وجو و پخش این آهنگ پیدا نشد" }
     }
 
     private fun checkBluetoothPermission() {
@@ -341,6 +415,36 @@ class MainActivity : ComponentActivity() {
                 adapter.getProfileConnectionState(BluetoothProfile.HEADSET) == BluetoothProfile.STATE_CONNECTED
             )
         }.getOrDefault(false)
+    }
+}
+
+class HeadsetConnectionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != BluetoothDeviceAction.CONNECTED) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "silver_buds_connection"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(NotificationChannel(channelId, "اتصال هندزفری", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val openApp = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(context, 101, openApp, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.app.Notification.Builder(context, channelId)
+        } else {
+            @Suppress("DEPRECATION")
+            android.app.Notification.Builder(context)
+        }
+        val notification = builder.setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setContentTitle("SILVER BUDS")
+            .setContentText("هندزفری متصل شد؛ برای فعال‌شدن دستیار صوتی لمس کن")
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .build()
+        if (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            manager.notify(101, notification)
+        }
     }
 }
 
