@@ -161,14 +161,14 @@ class MainActivity : ComponentActivity() {
         status.contains("پشتیبانی") -> "Speech recognition is unavailable"
         status.contains("متوجه") -> "Command not recognized"
         status.contains("اجرا شد") -> status.substringBefore("؛")
-        else -> "Tap the microphone and speak"
+        else -> "Voice assistant is ready"
     }
 
     private fun requestVoiceCommand(isEnglish: Boolean) {
         pendingVoiceLanguage = if (isEnglish) "en-US" else "fa-IR"
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED) {
-            startVoiceRecognition(pendingVoiceLanguage)
+            if (speechRecognizer == null) startVoiceRecognition(pendingVoiceLanguage)
         } else {
             microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
