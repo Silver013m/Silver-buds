@@ -2,6 +2,11 @@ package com.silver.buds
 
 import android.Manifest
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -36,7 +41,17 @@ private val Cyan = Color(0xFF39D9FF)
 
 class MainActivity : ComponentActivity() {
     private var pairedCount by mutableIntStateOf(0)
+    private var headsetConnected by mutableStateOf(false)
     private var permissionGranted by mutableStateOf(false)
+
+    private val bluetoothReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                BluetoothDeviceAction.CONNECTED,
+                BluetoothDeviceAction.DISCONNECTED -> refreshPairedDevices()
+            }
+        }
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -54,11 +69,29 @@ class MainActivity : ComponentActivity() {
                 isEnglish = isEnglish,
                 onLanguageChange = { isEnglish = it },
                 pairedCount = pairedCount,
+                headsetConnected = headsetConnected,
                 permissionGranted = permissionGranted,
                 onRequestPermission = { checkBluetoothPermission() },
                 onRefresh = { refreshPairedDevices() }
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDeviceAction.CONNECTED)
+            addAction(BluetoothDeviceAction.DISCONNECTED)
+        }
+        ContextCompat.registerReceiver(
+            this, bluetoothReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        if (permissionGranted) refreshPairedDevices()
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(bluetoothReceiver) }
+        super.onStop()
     }
 
     private fun checkBluetoothPermission() {
@@ -78,8 +111,20 @@ class MainActivity : ComponentActivity() {
     private fun refreshPairedDevices() {
         if (!permissionGranted) return
         val manager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
-        pairedCount = runCatching { manager.adapter?.bondedDevices?.size ?: 0 }.getOrDefault(0)
+        val adapter = manager.adapter
+        pairedCount = runCatching { adapter?.bondedDevices?.size ?: 0 }.getOrDefault(0)
+        headsetConnected = runCatching {
+            adapter != null && (
+                adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED ||
+                adapter.getProfileConnectionState(BluetoothProfile.HEADSET) == BluetoothProfile.STATE_CONNECTED
+            )
+        }.getOrDefault(false)
     }
+}
+
+private object BluetoothDeviceAction {
+    const val CONNECTED = "android.bluetooth.device.action.ACL_CONNECTED"
+    const val DISCONNECTED = "android.bluetooth.device.action.ACL_DISCONNECTED"
 }
 
 @Composable
@@ -87,12 +132,16 @@ private fun BudsScreen(
     isEnglish: Boolean,
     onLanguageChange: (Boolean) -> Unit,
     pairedCount: Int,
+    headsetConnected: Boolean,
     permissionGranted: Boolean,
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit
 ) {
     val title = if (isEnglish) "SILVER BUDS" else "سیلور بادز"
     val pairedLabel = if (isEnglish) "Paired devices" else "دستگاه جفت‌شده"
+    val connectionTitle = if (isEnglish) "Headset connection" else "اتصال هندزفری"
+    val connectedText = if (isEnglish) "Connected" else "متصل"
+    val disconnectedText = if (isEnglish) "Not connected" else "متصل نیست"
     val scan = if (isEnglish) "Refresh devices" else "به‌روزرسانی دستگاه‌ها"
     val battery = if (isEnglish) "Battery status" else "وضعیت باتری"
     val unavailable = if (isEnglish) "Not reported by this device" else "از طرف هندزفری گزارش نمی‌شود"
@@ -135,8 +184,9 @@ private fun BudsScreen(
                     ) {
                         Icon(Icons.Default.Headphones, null, tint = Purple, modifier = Modifier.size(76.dp))
                         Text(if (isEnglish) "Your earbuds" else "هندزفری شما", color = Color.White, fontSize = 21.sp)
-                        Text(if (pairedCount > 0) "$pairedCount $pairedLabel" else if (isEnglish) "No paired devices found" else "دستگاه جفت‌شده‌ای پیدا نشد",
-                            color = Cyan)
+                        Text("$connectionTitle: ${if (headsetConnected) connectedText else disconnectedText}",
+                            color = if (headsetConnected) Cyan else Color.LightGray)
+                        Text("$pairedCount $pairedLabel", color = Color.LightGray, fontSize = 12.sp)
                         Text(hint, color = Color.LightGray, fontSize = 12.sp)
                         Button(onClick = { if (!permissionGranted) onRequestPermission() else onRefresh() }) {
                             Icon(Icons.Default.Bluetooth, null)
@@ -151,7 +201,7 @@ private fun BudsScreen(
                     if (isEnglish) "Equalizer controls will be added in the next stage." else "کنترل‌های اکولایزر در مرحله بعد اضافه می‌شوند.")
                 InfoCard(Icons.Default.MusicNote, controls,
                     if (isEnglish) "Playback controls will be connected to Android media sessions." else "کنترل پخش به نشست‌های رسانه‌ای اندروید متصل می‌شود.")
-                Text("SILVER BUDS • v0.1.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("SILVER BUDS • v0.2.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
