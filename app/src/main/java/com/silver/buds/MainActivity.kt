@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
     private var voiceStatus by mutableStateOf("برای فرمان صوتی، میکروفون را لمس کن")
     private var isListening by mutableStateOf(false)
     private var speechRecognizer: SpeechRecognizer? = null
+    private var pendingVoiceLanguage = "fa-IR"
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -78,7 +79,7 @@ class MainActivity : ComponentActivity() {
     private val microphonePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startVoiceRecognition()
+        if (granted) startVoiceRecognition(pendingVoiceLanguage)
         else voiceStatus = "اجازه میکروفون داده نشد"
     }
 
@@ -98,7 +99,7 @@ class MainActivity : ComponentActivity() {
                 onMediaCommand = { command -> dispatchMediaCommand(command) },
                 voiceStatus = if (isEnglish) translateVoiceStatus(voiceStatus) else voiceStatus,
                 isListening = isListening,
-                onVoiceClick = { requestVoiceCommand() }
+                onVoiceClick = { requestVoiceCommand(isEnglish) }
             )
         }
     }
@@ -137,7 +138,8 @@ class MainActivity : ComponentActivity() {
         else -> "Tap the microphone and speak"
     }
 
-    private fun requestVoiceCommand() {
+    private fun requestVoiceCommand(isEnglish: Boolean) {
+        pendingVoiceLanguage = if (isEnglish) "en-US" else "fa-IR"
         if (isListening) {
             speechRecognizer?.cancel()
             isListening = false
@@ -146,13 +148,13 @@ class MainActivity : ComponentActivity() {
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED) {
-            startVoiceRecognition()
+            startVoiceRecognition(pendingVoiceLanguage)
         } else {
             microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
-    private fun startVoiceRecognition() {
+    private fun startVoiceRecognition(languageTag: String) {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             voiceStatus = "تشخیص گفتار در این گوشی پشتیبانی نمی‌شود"
             return
@@ -187,8 +189,8 @@ class MainActivity : ComponentActivity() {
                 })
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                 }
@@ -208,10 +210,10 @@ class MainActivity : ComponentActivity() {
             .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
             .trim()
         val command = when {
-            listOf("استپ", "توقف", "قطع پخش", "پخش را متوقف", "آهنگ را متوقف").any { phrase.contains(it) } -> "stop"
-            listOf("ادامه", "ادامه بده", "پخش", "پخش کن", "از سر بگیر").any { phrase.contains(it) } -> "play"
-            listOf("آهنگ بعدی", "بعدی", "بعدش", "بعد").any { phrase.contains(it) } -> "next"
-            listOf("آهنگ قبلی", "قبلی", "قبل").any { phrase.contains(it) } -> "previous"
+            listOf("استپ", "توقف", "قطع پخش", "پخش را متوقف", "آهنگ را متوقف", "stop", "pause", "stop music").any { phrase.contains(it) } -> "stop"
+            listOf("ادامه", "ادامه بده", "پخش", "پخش کن", "از سر بگیر", "resume", "continue", "play", "play music").any { phrase.contains(it) } -> "play"
+            listOf("آهنگ بعدی", "بعدی", "بعدش", "بعد", "next", "next song", "skip").any { phrase.contains(it) } -> "next"
+            listOf("آهنگ قبلی", "قبلی", "قبل", "previous", "previous song", "go back").any { phrase.contains(it) } -> "previous"
             else -> null
         }
         if (command == null) {
@@ -378,7 +380,7 @@ private fun BudsScreen(
                         Text(if (isListening) listeningLabel else micLabel, color = Cyan, fontSize = 12.sp)
                         Text(voiceStatus, color = Color.LightGray, fontSize = 12.sp)
                         Text(
-                            if (isEnglish) "Say: stop, resume, next song, previous song" else "بگو: استپ، ادامه، آهنگ بعدی، آهنگ قبلی",
+                            if (isEnglish) "Say: stop or pause, resume or play, next song, previous song" else "بگو: استپ، ادامه، آهنگ بعدی، آهنگ قبلی",
                             color = Color.Gray, fontSize = 11.sp
                         )
                     }
@@ -414,7 +416,7 @@ private fun BudsScreen(
                         Text(mediaHint, color = Color.LightGray, fontSize = 11.sp)
                     }
                 }
-                Text("SILVER BUDS • v0.5.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("SILVER BUDS • v0.5.1", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
