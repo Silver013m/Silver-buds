@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
     private var pendingVoiceLanguage = "fa-IR"
     private var activityVisible = false
     private var autoVoiceEnabled = true
+    private var microphonePermissionRequested = false
     private var audioFocusRequest: AudioFocusRequest? = null
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { }
     private val voiceHandler = Handler(Looper.getMainLooper())
@@ -87,13 +88,17 @@ class MainActivity : ComponentActivity() {
     ) { granted ->
         permissionGranted = granted
         if (granted) refreshPairedDevices()
+        requestMicrophonePermission()
     }
 
     private val microphonePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted && activityVisible) startVoiceRecognition(pendingVoiceLanguage)
-        else voiceStatus = "اجازه میکروفون داده نشد"
+        if (granted) {
+            if (activityVisible) startVoiceRecognition(pendingVoiceLanguage)
+        } else {
+            voiceStatus = "اجازه میکروفون داده نشد؛ از تنظیمات گوشی آن را فعال کن"
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,9 +106,6 @@ class MainActivity : ComponentActivity() {
         checkBluetoothPermission()
         setContent {
             var isEnglish by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) {
-                requestVoiceCommand(isEnglish)
-            }
             BudsScreen(
                 isEnglish = isEnglish,
                 onLanguageChange = {
@@ -131,6 +133,8 @@ class MainActivity : ComponentActivity() {
         activityVisible = true
         if (autoVoiceEnabled && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && speechRecognizer == null) {
             startVoiceRecognition(pendingVoiceLanguage)
+        } else if (autoVoiceEnabled && !microphonePermissionRequested) {
+            requestMicrophonePermission()
         }
         val filter = IntentFilter().apply {
             addAction(BluetoothDeviceAction.CONNECTED)
@@ -169,12 +173,17 @@ class MainActivity : ComponentActivity() {
         else -> "Voice assistant is ready"
     }
 
-    private fun requestVoiceCommand(isEnglish: Boolean) {
-        pendingVoiceLanguage = if (isEnglish) "en-US" else "fa-IR"
+    private fun requestMicrophonePermission() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED) {
-            if (speechRecognizer == null) startVoiceRecognition(pendingVoiceLanguage)
-        } else {
+            microphonePermissionRequested = true
+            if (activityVisible && speechRecognizer == null) {
+                startVoiceRecognition(pendingVoiceLanguage)
+            }
+            return
+        }
+        if (!microphonePermissionRequested) {
+            microphonePermissionRequested = true
             microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
@@ -301,6 +310,7 @@ class MainActivity : ComponentActivity() {
         } else {
             permissionGranted = true
             refreshPairedDevices()
+            requestMicrophonePermission()
         }
     }
 
