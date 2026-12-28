@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
         } else {
             voiceStatus = "اجازه میکروفون داده نشد؛ از تنظیمات گوشی آن را فعال کن"
         }
+        requestNotificationPermission()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -141,6 +142,9 @@ class MainActivity : ComponentActivity() {
             startVoiceRecognition(pendingVoiceLanguage)
         } else if (autoVoiceEnabled && !microphonePermissionRequested) {
             requestMicrophonePermission()
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            requestNotificationPermission()
         }
         val filter = IntentFilter().apply {
             addAction(BluetoothDeviceAction.CONNECTED)
@@ -308,7 +312,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
         }
-        val songQuery = extractSongQuery(phrase)
+        val songQuery = if (phrase == "play music" || phrase == "play" || phrase == "resume") null else extractSongQuery(phrase)
         if (!songQuery.isNullOrBlank()) {
             playSongFromSearch(songQuery)
             return
@@ -552,7 +556,7 @@ private fun BudsScreen(
                         Text(micLabel, color = Cyan, fontSize = 12.sp)
                         Text(voiceStatus, color = Color.LightGray, fontSize = 12.sp)
                         Text(
-                            if (isEnglish) "Say: stop or pause, resume or play, next song, previous song" else "بگو: استپ، ادامه، آهنگ بعدی، آهنگ قبلی",
+                            if (isEnglish) "Say: pause, resume, next, previous, volume up/down, mute, or play [song name]" else "بگو: توقف، ادامه، بعدی، قبلی، صدا رو زیاد/کم کن، بی‌صدا یا پخش آهنگ [نام آهنگ]",
                             color = Color.Gray, fontSize = 11.sp
                         )
                     }
@@ -588,7 +592,7 @@ private fun BudsScreen(
                         Text(mediaHint, color = Color.LightGray, fontSize = 11.sp)
                     }
                 }
-                Text("SILVER BUDS • v0.6.1", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("SILVER BUDS • v0.7.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
