@@ -14,7 +14,7 @@
         android:label="SILVER BUDS"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
-        <receiver android:name=".HeadsetConnectionReceiver" android:enabled="true" android:exported="false">
+        <receiver android:name=".HeadsetConnectionReceiver" android:enabled="true" android:exported="true">
             <intent-filter><action android:name="android.bluetooth.device.action.ACL_CONNECTED" /></intent-filter>
         </receiver>
         <activity
