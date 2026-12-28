@@ -20,20 +20,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -45,7 +49,6 @@ private val Cyan = Color(0xFF39D9FF)
 class MainActivity : ComponentActivity() {
     private var pairedCount by mutableIntStateOf(0)
     private var headsetConnected by mutableStateOf(false)
-    private var batteryLevel by mutableIntStateOf(-1)
     private var permissionGranted by mutableStateOf(false)
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
@@ -53,7 +56,6 @@ class MainActivity : ComponentActivity() {
             when (intent?.action) {
                 BluetoothDeviceAction.CONNECTED,
                 BluetoothDeviceAction.DISCONNECTED -> refreshPairedDevices()
-                BluetoothDeviceAction.BATTERY_LEVEL_CHANGED -> refreshBatteryFromBroadcast(intent)
             }
         }
     }
@@ -75,7 +77,6 @@ class MainActivity : ComponentActivity() {
                 onLanguageChange = { isEnglish = it },
                 pairedCount = pairedCount,
                 headsetConnected = headsetConnected,
-                batteryLevel = batteryLevel,
                 permissionGranted = permissionGranted,
                 onRequestPermission = { checkBluetoothPermission() },
                 onRefresh = { refreshPairedDevices() },
@@ -89,7 +90,6 @@ class MainActivity : ComponentActivity() {
         val filter = IntentFilter().apply {
             addAction(BluetoothDeviceAction.CONNECTED)
             addAction(BluetoothDeviceAction.DISCONNECTED)
-            if (Build.VERSION.SDK_INT >= 33) addAction(BluetoothDeviceAction.BATTERY_LEVEL_CHANGED)
         }
         ContextCompat.registerReceiver(
             this, bluetoothReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED
@@ -113,13 +113,6 @@ class MainActivity : ComponentActivity() {
             permissionGranted = true
             refreshPairedDevices()
         }
-    }
-
-    private fun refreshBatteryFromBroadcast(intent: Intent?) {
-        if (!permissionGranted) return
-        // Some Android Bluetooth stacks publish this extra; it is not guaranteed by the public API.
-        val reported = intent?.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL", -1) ?: -1
-        batteryLevel = if (reported in 0..100) reported else -1
     }
 
     private fun dispatchMediaCommand(command: String) {
@@ -153,7 +146,6 @@ class MainActivity : ComponentActivity() {
 private object BluetoothDeviceAction {
     const val CONNECTED = "android.bluetooth.device.action.ACL_CONNECTED"
     const val DISCONNECTED = "android.bluetooth.device.action.ACL_DISCONNECTED"
-    const val BATTERY_LEVEL_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
 }
 
 @Composable
@@ -162,7 +154,6 @@ private fun BudsScreen(
     onLanguageChange: (Boolean) -> Unit,
     pairedCount: Int,
     headsetConnected: Boolean,
-    batteryLevel: Int,
     permissionGranted: Boolean,
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
@@ -174,12 +165,13 @@ private fun BudsScreen(
     val connectedText = if (isEnglish) "Connected" else "متصل"
     val disconnectedText = if (isEnglish) "Not connected" else "متصل نیست"
     val scan = if (isEnglish) "Refresh devices" else "به‌روزرسانی دستگاه‌ها"
-    val battery = if (isEnglish) "Battery status" else "وضعیت باتری"
-    val unavailable = if (isEnglish) "Battery data is not available through Android Bluetooth API" else "اطلاعات باتری از طریق بلوتوث اندروید در دسترس نیست"
-    val batteryText = if (batteryLevel in 0..100) (if (isEnglish) "Reported battery: $batteryLevel%" else "باتری گزارش‌شده: $batteryLevel٪") else unavailable
     val equalizer = if (isEnglish) "Sound & equalizer" else "صدا و اکولایزر"
-    val controls = if (isEnglish) "Media controls" else "کنترل موسیقی"
+    val controls = if (isEnglish) "Music controls" else "کنترل موسیقی"
     val hint = if (isEnglish) "Pair your earbuds in Android Bluetooth settings first." else "ابتدا هندزفری را از تنظیمات بلوتوث اندروید جفت کنید."
+    val mediaHint = if (isEnglish) "Controls the active music player on your phone." else "فرمان‌ها به برنامه پخش موسیقی فعال گوشی ارسال می‌شوند."
+    val previous = if (isEnglish) "Previous" else "قبلی"
+    val playPause = if (isEnglish) "Play / Pause" else "پخش / توقف"
+    val next = if (isEnglish) "Next" else "بعدی"
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Night, surface = Color(0xFF151629), primary = Purple, secondary = Cyan
@@ -228,36 +220,82 @@ private fun BudsScreen(
                     }
                 }
 
-                InfoCard(Icons.Default.BatteryStd, battery, batteryText)
                 InfoCard(Icons.Default.Equalizer, equalizer,
                     if (isEnglish) "Equalizer controls will be added in the next stage." else "کنترل‌های اکولایزر در مرحله بعد اضافه می‌شوند.")
+
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xCC17192D)),
-                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()
+                    colors = CardDefaults.cardColors(containerColor = Color(0xDD17192D)),
+                    shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.MusicNote, null, tint = Cyan)
+                            Icon(Icons.Default.MusicNote, null, tint = Cyan, modifier = Modifier.size(25.dp))
                             Spacer(Modifier.width(10.dp))
-                            Text(controls, color = Color.White)
+                            Text(controls, color = Color.White, fontSize = 18.sp)
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                            OutlinedButton(onClick = { onMediaCommand("previous") }) { Text(if (isEnglish) "Previous" else "قبلی") }
-                            Button(onClick = { onMediaCommand("play_pause") }) { Text(if (isEnglish) "Play / Pause" else "پخش / توقف") }
-                            OutlinedButton(onClick = { onMediaCommand("next") }) { Text(if (isEnglish) "Next" else "بعدی") }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MediaControl(
+                                icon = Icons.Default.SkipPrevious,
+                                label = previous,
+                                onClick = { onMediaCommand("previous") },
+                                prominent = false
+                            )
+                            MediaControl(
+                                icon = Icons.Default.PlayArrow,
+                                label = playPause,
+                                onClick = { onMediaCommand("play_pause") },
+                                prominent = true
+                            )
+                            MediaControl(
+                                icon = Icons.Default.SkipNext,
+                                label = next,
+                                onClick = { onMediaCommand("next") },
+                                prominent = false
+                            )
                         }
-                        Text(if (isEnglish) "Works with active media apps that accept Android media-key events." else "با برنامه‌های پخش فعالی کار می‌کند که فرمان رسانه‌ای اندروید را بپذیرند.", color = Color.LightGray, fontSize = 11.sp)
+                        Text(mediaHint, color = Color.LightGray, fontSize = 11.sp)
                     }
                 }
-                Text("SILVER BUDS • v0.4.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("SILVER BUDS • v0.4.2", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
 }
 
 @Composable
-private fun InfoCard(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String) {
+private fun MediaControl(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    prominent: Boolean
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledIconButton(
+            onClick = onClick,
+            modifier = Modifier.size(if (prominent) 76.dp else 60.dp),
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = if (prominent) Purple else Color(0xFF292B49),
+                contentColor = Color.White
+            )
+        ) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(if (prominent) 38.dp else 28.dp))
+        }
+        Text(label, color = if (prominent) Color.White else Color.LightGray, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun InfoCard(icon: ImageVector, title: String, subtitle: String) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color(0xCC17192D)),
         shape = RoundedCornerShape(18.dp),
