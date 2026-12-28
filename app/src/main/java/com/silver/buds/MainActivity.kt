@@ -3,6 +3,8 @@ package com.silver.buds
 import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.media.AudioManager
+import android.view.KeyEvent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -72,7 +74,8 @@ class MainActivity : ComponentActivity() {
                 headsetConnected = headsetConnected,
                 permissionGranted = permissionGranted,
                 onRequestPermission = { checkBluetoothPermission() },
-                onRefresh = { refreshPairedDevices() }
+                onRefresh = { refreshPairedDevices() },
+                onMediaCommand = { command -> dispatchMediaCommand(command) }
             )
         }
     }
@@ -107,6 +110,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun dispatchMediaCommand(command: String) {
+        val keyCode = when (command) {
+            "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> return
+        }
+        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        val downTime = android.os.SystemClock.uptimeMillis()
+        audioManager.dispatchMediaKeyEvent(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0))
+        audioManager.dispatchMediaKeyEvent(KeyEvent(android.os.SystemClock.uptimeMillis(), downTime, KeyEvent.ACTION_UP, keyCode, 0))
+    }
+
     @Suppress("MissingPermission")
     private fun refreshPairedDevices() {
         if (!permissionGranted) return
@@ -135,7 +151,8 @@ private fun BudsScreen(
     headsetConnected: Boolean,
     permissionGranted: Boolean,
     onRequestPermission: () -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onMediaCommand: (String) -> Unit
 ) {
     val title = if (isEnglish) "SILVER BUDS" else "سیلور بادز"
     val pairedLabel = if (isEnglish) "Paired devices" else "دستگاه جفت‌شده"
@@ -199,9 +216,26 @@ private fun BudsScreen(
                 InfoCard(Icons.Default.BatteryStd, battery, unavailable)
                 InfoCard(Icons.Default.Equalizer, equalizer,
                     if (isEnglish) "Equalizer controls will be added in the next stage." else "کنترل‌های اکولایزر در مرحله بعد اضافه می‌شوند.")
-                InfoCard(Icons.Default.MusicNote, controls,
-                    if (isEnglish) "Playback controls will be connected to Android media sessions." else "کنترل پخش به نشست‌های رسانه‌ای اندروید متصل می‌شود.")
-                Text("SILVER BUDS • v0.2.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xCC17192D)),
+                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.MusicNote, null, tint = Cyan)
+                            Spacer(Modifier.width(10.dp))
+                            Text(controls, color = Color.White)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            OutlinedButton(onClick = { onMediaCommand("previous") }) { Text(if (isEnglish) "Previous" else "قبلی") }
+                            Button(onClick = { onMediaCommand("play_pause") }) { Text(if (isEnglish) "Play / Pause" else "پخش / توقف") }
+                            OutlinedButton(onClick = { onMediaCommand("next") }) { Text(if (isEnglish) "Next" else "بعدی") }
+                        }
+                        Text(if (isEnglish) "Works with active media apps that accept Android media-key events." else "با برنامه‌های پخش فعالی کار می‌کند که فرمان رسانه‌ای اندروید را بپذیرند.", color = Color.LightGray, fontSize = 11.sp)
+                    }
+                }
+                Text("SILVER BUDS • v0.3.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
