@@ -2,6 +2,8 @@ package com.silver.buds
 
 import android.Manifest
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothProfile
 import android.media.AudioManager
 import android.view.KeyEvent
@@ -44,6 +46,7 @@ private val Cyan = Color(0xFF39D9FF)
 class MainActivity : ComponentActivity() {
     private var pairedCount by mutableIntStateOf(0)
     private var headsetConnected by mutableStateOf(false)
+    private var batteryLevel by mutableIntStateOf(-1)
     private var permissionGranted by mutableStateOf(false)
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
@@ -51,6 +54,7 @@ class MainActivity : ComponentActivity() {
             when (intent?.action) {
                 BluetoothDeviceAction.CONNECTED,
                 BluetoothDeviceAction.DISCONNECTED -> refreshPairedDevices()
+                BluetoothDeviceAction.BATTERY_LEVEL_CHANGED -> refreshBatteryFromBroadcast(intent)
             }
         }
     }
@@ -72,6 +76,7 @@ class MainActivity : ComponentActivity() {
                 onLanguageChange = { isEnglish = it },
                 pairedCount = pairedCount,
                 headsetConnected = headsetConnected,
+                batteryLevel = batteryLevel,
                 permissionGranted = permissionGranted,
                 onRequestPermission = { checkBluetoothPermission() },
                 onRefresh = { refreshPairedDevices() },
@@ -85,6 +90,7 @@ class MainActivity : ComponentActivity() {
         val filter = IntentFilter().apply {
             addAction(BluetoothDeviceAction.CONNECTED)
             addAction(BluetoothDeviceAction.DISCONNECTED)
+            if (Build.VERSION.SDK_INT >= 33) addAction(BluetoothDeviceAction.BATTERY_LEVEL_CHANGED)
         }
         ContextCompat.registerReceiver(
             this, bluetoothReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED
@@ -110,6 +116,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("MissingPermission")
+    private fun refreshBatteryFromBroadcast(intent: Intent?) {
+        if (Build.VERSION.SDK_INT < 33 || !permissionGranted) return
+        val device = intent?.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
+        val isPaired = runCatching {
+            (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bondedDevices?.any {
+                it.address == device.address
+            } == true
+        }.getOrDefault(false)
+        if (!isPaired) return
+        val reported = runCatching { device.batteryLevel }.getOrDefault(-1)
+        batteryLevel = if (reported in 0..100) reported else -1
+    }
+
     private fun dispatchMediaCommand(command: String) {
         val keyCode = when (command) {
             "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
@@ -129,6 +149,14 @@ class MainActivity : ComponentActivity() {
         val manager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
         val adapter = manager.adapter
         pairedCount = runCatching { adapter?.bondedDevices?.size ?: 0 }.getOrDefault(0)
+        batteryLevel = if (Build.VERSION.SDK_INT >= 33) {
+            runCatching {
+                adapter?.bondedDevices
+                    ?.firstOrNull { it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO }
+                    ?.batteryLevel
+                    ?.takeIf { it in 0..100 } ?: -1
+            }.getOrDefault(-1)
+        } else -1
         headsetConnected = runCatching {
             adapter != null && (
                 adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED ||
@@ -141,6 +169,7 @@ class MainActivity : ComponentActivity() {
 private object BluetoothDeviceAction {
     const val CONNECTED = "android.bluetooth.device.action.ACL_CONNECTED"
     const val DISCONNECTED = "android.bluetooth.device.action.ACL_DISCONNECTED"
+    const val BATTERY_LEVEL_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
 }
 
 @Composable
@@ -149,6 +178,7 @@ private fun BudsScreen(
     onLanguageChange: (Boolean) -> Unit,
     pairedCount: Int,
     headsetConnected: Boolean,
+    batteryLevel: Int,
     permissionGranted: Boolean,
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
@@ -161,7 +191,8 @@ private fun BudsScreen(
     val disconnectedText = if (isEnglish) "Not connected" else "متصل نیست"
     val scan = if (isEnglish) "Refresh devices" else "به‌روزرسانی دستگاه‌ها"
     val battery = if (isEnglish) "Battery status" else "وضعیت باتری"
-    val unavailable = if (isEnglish) "Not reported by this device" else "از طرف هندزفری گزارش نمی‌شود"
+    val unavailable = if (isEnglish) "Battery data is not available through Android Bluetooth API" else "اطلاعات باتری از طریق بلوتوث اندروید در دسترس نیست"
+    val batteryText = if (batteryLevel in 0..100) (if (isEnglish) "Reported battery: $batteryLevel%" else "باتری گزارش‌شده: $batteryLevel٪") else unavailable
     val equalizer = if (isEnglish) "Sound & equalizer" else "صدا و اکولایزر"
     val controls = if (isEnglish) "Media controls" else "کنترل موسیقی"
     val hint = if (isEnglish) "Pair your earbuds in Android Bluetooth settings first." else "ابتدا هندزفری را از تنظیمات بلوتوث اندروید جفت کنید."
@@ -213,7 +244,7 @@ private fun BudsScreen(
                     }
                 }
 
-                InfoCard(Icons.Default.BatteryStd, battery, unavailable)
+                InfoCard(Icons.Default.BatteryStd, battery, batteryText)
                 InfoCard(Icons.Default.Equalizer, equalizer,
                     if (isEnglish) "Equalizer controls will be added in the next stage." else "کنترل‌های اکولایزر در مرحله بعد اضافه می‌شوند.")
                 Card(
@@ -235,7 +266,7 @@ private fun BudsScreen(
                         Text(if (isEnglish) "Works with active media apps that accept Android media-key events." else "با برنامه‌های پخش فعالی کار می‌کند که فرمان رسانه‌ای اندروید را بپذیرند.", color = Color.LightGray, fontSize = 11.sp)
                     }
                 }
-                Text("SILVER BUDS • v0.3.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("SILVER BUDS • v0.4.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
