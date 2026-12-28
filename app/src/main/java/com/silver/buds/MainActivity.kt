@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
     private var activityVisible = false
     private var autoVoiceEnabled = true
     private var microphonePermissionRequested = false
+    private var notificationPermissionRequested = false
     private var previousMusicVolume = -1
     private var audioFocusRequest: AudioFocusRequest? = null
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { }
@@ -94,7 +95,7 @@ class MainActivity : ComponentActivity() {
     ) { granted ->
         permissionGranted = granted
         if (granted) refreshPairedDevices()
-        requestMicrophonePermission()
+        requestStartupPermissions()
     }
 
     private val microphonePermissionLauncher = registerForActivityResult(
@@ -105,12 +106,13 @@ class MainActivity : ComponentActivity() {
         } else {
             voiceStatus = "اجازه میکروفون داده نشد؛ از تنظیمات گوشی آن را فعال کن"
         }
-        requestNotificationPermission()
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
+    ) {
+        requestMicrophonePermission()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -144,11 +146,11 @@ class MainActivity : ComponentActivity() {
         activityVisible = true
         if (autoVoiceEnabled && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && speechRecognizer == null) {
             startVoiceRecognition(pendingVoiceLanguage)
-        } else if (autoVoiceEnabled && !microphonePermissionRequested) {
+        } else if (autoVoiceEnabled && !notificationPermissionRequested && !microphonePermissionRequested) {
+            requestStartupPermissions()
+        } else if (autoVoiceEnabled && !microphonePermissionRequested &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestMicrophonePermission()
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            requestNotificationPermission()
         }
         val filter = IntentFilter().apply {
             addAction(BluetoothDeviceAction.CONNECTED)
@@ -202,10 +204,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestNotificationPermission() {
+    private fun requestStartupPermissions() {
         if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !notificationPermissionRequested) {
+            notificationPermissionRequested = true
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            requestMicrophonePermission()
         }
     }
 
@@ -399,7 +405,7 @@ class MainActivity : ComponentActivity() {
         } else {
             permissionGranted = true
             refreshPairedDevices()
-            requestMicrophonePermission()
+            requestStartupPermissions()
         }
     }
 
