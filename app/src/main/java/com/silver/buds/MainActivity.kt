@@ -208,6 +208,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         runCatching {
+            releaseVoiceAudioFocus()
             requestVoiceAudioFocus()
             speechRecognizer?.destroy()
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).also { recognizer ->
