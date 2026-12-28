@@ -3,7 +3,6 @@ package com.silver.buds
 import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothProfile
 import android.media.AudioManager
 import android.view.KeyEvent
@@ -116,17 +115,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Suppress("MissingPermission")
     private fun refreshBatteryFromBroadcast(intent: Intent?) {
-        if (Build.VERSION.SDK_INT < 33 || !permissionGranted) return
-        val device = intent?.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
-        val isPaired = runCatching {
-            (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter?.bondedDevices?.any {
-                it.address == device.address
-            } == true
-        }.getOrDefault(false)
-        if (!isPaired) return
-        val reported = runCatching { device.batteryLevel }.getOrDefault(-1)
+        if (!permissionGranted) return
+        // Some Android Bluetooth stacks publish this extra; it is not guaranteed by the public API.
+        val reported = intent?.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL", -1) ?: -1
         batteryLevel = if (reported in 0..100) reported else -1
     }
 
@@ -149,14 +141,6 @@ class MainActivity : ComponentActivity() {
         val manager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
         val adapter = manager.adapter
         pairedCount = runCatching { adapter?.bondedDevices?.size ?: 0 }.getOrDefault(0)
-        batteryLevel = if (Build.VERSION.SDK_INT >= 33) {
-            runCatching {
-                adapter?.bondedDevices
-                    ?.firstOrNull { it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO }
-                    ?.batteryLevel
-                    ?.takeIf { it in 0..100 } ?: -1
-            }.getOrDefault(-1)
-        } else -1
         headsetConnected = runCatching {
             adapter != null && (
                 adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothProfile.STATE_CONNECTED ||
