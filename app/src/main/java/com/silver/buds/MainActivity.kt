@@ -121,7 +121,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            if (activityVisible) startVoiceRecognition(pendingVoiceLanguage)
+            voiceStatus = "میکروفون آماده است؛ برای شنیدن فرمان دکمه را بزن"
         } else {
             voiceStatus = "اجازه میکروفون داده نشد؛ از تنظیمات گوشی آن را فعال کن"
         }
@@ -144,10 +144,7 @@ class MainActivity : ComponentActivity() {
                 onLanguageChange = {
                     isEnglish = it
                     pendingVoiceLanguage = if (it) "en-US" else "fa-IR"
-                    if (permissionGranted && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                        voiceHandler.removeCallbacks(restartVoice)
-                        startVoiceRecognition(pendingVoiceLanguage)
-                    }
+                    voiceStatus = if (isEnglish) "Language set to English" else "زبان فرمان صوتی تغییر کرد"
                 },
                 pairedCount = pairedCount,
                 headsetConnected = headsetConnected,
@@ -155,6 +152,7 @@ class MainActivity : ComponentActivity() {
                 onRequestPermission = { checkBluetoothPermission() },
                 onRefresh = { refreshPairedDevices() },
                 onMediaCommand = { command -> dispatchMediaCommand(command) },
+                onVoiceButtonClick = { listenFromButton() },
                 voiceStatus = if (isEnglish) translateVoiceStatus(voiceStatus) else voiceStatus,
                 isListening = isListening,
                 onOpenAppSettings = {
@@ -178,11 +176,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 permissionGranted = true
                 requestStartupPermissions()
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
-                    speechRecognizer == null) {
-                    startVoiceRecognition(pendingVoiceLanguage)
-                }
-            }
+             }
         }
         val filter = IntentFilter().apply {
             addAction(BluetoothDeviceAction.CONNECTED)
@@ -223,13 +217,21 @@ class MainActivity : ComponentActivity() {
         else -> "Voice assistant is ready"
     }
 
+    private fun listenFromButton() {
+        if (!activityVisible) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            microphonePermissionRequested = false
+            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        voiceHandler.removeCallbacks(restartVoice)
+        startVoiceRecognition(pendingVoiceLanguage)
+    }
+
     private fun requestMicrophonePermission() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED) {
             microphonePermissionRequested = true
-            if (activityVisible && speechRecognizer == null) {
-                startVoiceRecognition(pendingVoiceLanguage)
-            }
             requestAudioLibraryPermission()
             return
         }
@@ -300,10 +302,7 @@ class MainActivity : ComponentActivity() {
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "اجازه میکروفون داده نشده"
                             else -> "اتصال تشخیص گفتار در حال بازیابی…"
                         }
-                        if (error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                            voiceHandler.removeCallbacks(restartVoice)
-                            voiceHandler.postDelayed(restartVoice, 900)
-                        }
+ 
                     }
                     override fun onResults(results: Bundle?) {
                         isListening = false
@@ -311,8 +310,7 @@ class MainActivity : ComponentActivity() {
                         val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull().orEmpty()
                         handleVoiceCommand(spoken)
-                        voiceHandler.removeCallbacks(restartVoice)
-                        voiceHandler.postDelayed(restartVoice, 700)
+ 
                     }
                     override fun onPartialResults(partialResults: Bundle?) { }
                     override fun onEvent(eventType: Int, params: Bundle?) { }
@@ -620,6 +618,7 @@ private fun BudsScreen(
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
     onMediaCommand: (String) -> Unit,
+    onVoiceButtonClick: () -> Unit,
     voiceStatus: String,
     isListening: Boolean,
     onOpenAppSettings: () -> Unit,
@@ -709,11 +708,20 @@ private fun BudsScreen(
                         }
                         Text(micLabel, color = Cyan, fontSize = 12.sp)
                         Text(voiceStatus, color = Color.LightGray, fontSize = 12.sp)
+                        Button(
+                            onClick = onVoiceButtonClick,
+                            enabled = !isListening,
+                            colors = ButtonDefaults.buttonColors(containerColor = if (isListening) Color(0xFFB8325C) else Purple)
+                        ) {
+                            Icon(Icons.Default.Headphones, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isEnglish) "Tap to speak" else "برای گفتن فرمان لمس کن")
+                        }
                         OutlinedButton(onClick = onOpenAppSettings) {
                             Text(if (isEnglish) "Open app permission settings" else "تنظیم و فعال‌سازی مجوزها")
                         }
                         Text(
-                            if (isEnglish) "Say: pause, resume, next, previous, volume up/down, mute, or play [song name]" else "بگو: توقف، ادامه، بعدی، قبلی، صدا رو زیاد/کم کن، بی‌صدا یا پخش آهنگ [نام آهنگ]",
+                            if (isEnglish) "Say: pause, resume, next, previous, volume up/down, mute, or play [song name]" else "بزن و بگو: توقف، ادامه، بعدی، قبلی، صدا رو زیاد/کم کن، بی‌صدا یا پخش آهنگ [نام آهنگ]",
                             color = Color.Gray, fontSize = 11.sp
                         )
                     }
