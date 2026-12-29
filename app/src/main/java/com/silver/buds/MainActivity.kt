@@ -9,6 +9,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.SearchManager
 import android.provider.MediaStore
+import android.content.ContentUris
+import android.database.Cursor
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
 import android.media.AudioManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -71,6 +75,10 @@ class MainActivity : ComponentActivity() {
     private var microphonePermissionRequested = false
     private var notificationPermissionRequested = false
     private var previousMusicVolume = -1
+    private var localPlayer: ExoPlayer? = null
+    private val localPlaylist = mutableListOf<android.net.Uri>()
+    private var localTrackIndex = -1
+    private var audioLibraryPermissionRequested = false
     private var audioFocusRequest: AudioFocusRequest? = null
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { }
     private val voiceHandler = Handler(Looper.getMainLooper())
@@ -98,6 +106,14 @@ class MainActivity : ComponentActivity() {
         requestStartupPermissions()
     }
 
+    private val audioLibraryPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        audioLibraryPermissionRequested = true
+        if (granted) voiceStatus = "کتابخانه موسیقی گوشی آماده جست‌وجو است"
+        else voiceStatus = "برای جست‌وجوی آهنگ‌ها، اجازه دسترسی به موسیقی را فعال کن"
+    }
+
     private val microphonePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -116,6 +132,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        localPlayer = ExoPlayer.Builder(this).build()
         checkBluetoothPermission()
         setContent {
             var isEnglish by remember { mutableStateOf(false) }
@@ -160,6 +177,7 @@ class MainActivity : ComponentActivity() {
             this, bluetoothReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED
         )
         if (permissionGranted) refreshPairedDevices()
+        if (!audioLibraryPermissionRequested) requestAudioLibraryPermission()
     }
 
     override fun onStop() {
@@ -177,6 +195,8 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         speechRecognizer?.destroy()
         speechRecognizer = null
+        localPlayer?.release()
+        localPlayer = null
         super.onDestroy()
     }
 
@@ -375,24 +395,110 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun extractSongQuery(phrase: String): String? {
+        val cleaned = phrase
+            .removePrefix("لطفا").removePrefix("لطفاً").trim()
         val patterns = listOf(
             Regex("^(?:پخش آهنگ|آهنگ)\\s+(.+?)\\s+(?:رو|را)?\\s*(?:پخش کن|اجرا کن)$"),
-            Regex("^play\\s+(?:song\\s+)?(.+)$"),
-            Regex("^پخش\\s+(.+)$")
+            Regex("^پخش\\s+(.+?)\\s*(?:رو|را)?\\s*(?:پخش کن)?$"),
+            Regex("^آهنگ\\s+(.+?)\\s*(?:رو|را)?\\s*پخش کن$"),
+            Regex("^play\\s+(?:the\\s+)?(?:song\\s+)?(.+)$"),
+            Regex("^play\\s+music\\s+by\\s+(.+)$")
         )
+        val byArtist = Regex("^play\\s+music\\s+by\\s+(.+)$").find(cleaned)
+        if (byArtist != null) return "artist:" + byArtist.groupValues[1].trim()
         return patterns.firstNotNullOfOrNull { pattern ->
-            pattern.find(phrase)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+            pattern.find(cleaned)?.groupValues?.getOrNull(1)?.trim()
+                ?.takeIf { it.isNotBlank() && it !in setOf("music", "آهنگ") }
         }
     }
 
-    private fun playSongFromSearch(query: String) {
-        val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
-            putExtra(SearchManager.QUERY, query)
-            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+    private fun requestAudioLibraryPermission() {
+        val permission = if (Build.VERSION.SDK_INT >= 33)
+            Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
+            audioLibraryPermissionRequested = true
+            return
         }
-        runCatching { startActivity(intent) }
-            .onSuccess { voiceStatus = "درخواست پخش «$query» به برنامه موسیقی ارسال شد" }
-            .onFailure { voiceStatus = "برنامه‌ای برای جست‌وجو و پخش این آهنگ پیدا نشد" }
+        if (!audioLibraryPermissionRequested) {
+            audioLibraryPermissionRequested = true
+            audioLibraryPermissionLauncher.launch(permission)
+        }
+    }
+
+    private fun normalizeMusicText(value: String): String =
+        value.lowercase()
+            .replace('ي', 'ی').replace('ى', 'ی').replace('ك', 'ک')
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
+
+    private data class LocalTrack(val uri: android.net.Uri, val title: String, val artist: String)
+
+    private fun playSongFromSearch(query: String) {
+        val permission = if (Build.VERSION.SDK_INT >= 33)
+            Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+        if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
+            audioLibraryPermissionRequested = false
+            requestAudioLibraryPermission()
+            voiceStatus = "ابتدا اجازه دسترسی به موسیقی گوشی را فعال کن"
+            return
+        }
+        val artistSearch = query.startsWith("artist:")
+        val term = normalizeMusicText(if (artistSearch) query.removePrefix("artist:") else query)
+        if (term.isBlank()) {
+            voiceStatus = "نام آهنگ یا خواننده را متوجه نشدم"
+            return
+        }
+        val tracks = mutableListOf<LocalTrack>()
+        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.IS_MUSIC
+        )
+        try {
+            contentResolver.query(
+                collection, projection, "${MediaStore.Audio.Media.IS_MUSIC} != 0",
+                null, MediaStore.Audio.Media.TITLE + " COLLATE NOCASE ASC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                while (cursor.moveToNext()) {
+                    val title = cursor.getString(titleCol).orEmpty()
+                    val artist = cursor.getString(artistCol).orEmpty()
+                    val haystack = normalizeMusicText(if (artistSearch) artist else "$title $artist")
+                    val score = when {
+                        haystack == term -> 100
+                        haystack.contains(term) -> 80
+                        term.split(" ").filter { it.length > 1 }.count { haystack.contains(it) } >=
+                            maxOf(1, term.split(" ").count { it.length > 1 } / 2) -> 50
+                        else -> 0
+                    }
+                    if (score > 0) {
+                        val id = cursor.getLong(idCol)
+                        tracks.add(LocalTrack(ContentUris.withAppendedId(collection, id), title, artist))
+                    }
+                }
+            }
+        } catch (_: SecurityException) {
+            voiceStatus = "دسترسی به فایل‌های موسیقی مجاز نیست"
+            return
+        }
+        if (tracks.isEmpty()) {
+            voiceStatus = "آهنگ «$query» در موسیقی‌های گوشی پیدا نشد"
+            return
+        }
+        localPlaylist.clear()
+        localPlaylist.addAll(tracks.map { it.uri })
+        localTrackIndex = 0
+        localPlayer?.apply {
+            setMediaItems(localPlaylist.map { MediaItem.fromUri(it) })
+            prepare()
+            play()
+        }
+        val first = tracks.first()
+        voiceStatus = "در حال پخش: ${first.title} — ${first.artist} (از گوشی)"
     }
 
     private fun checkBluetoothPermission() {
@@ -410,6 +516,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun dispatchMediaCommand(command: String) {
+        val player = localPlayer
+        if (player != null && player.mediaItemCount > 0) {
+            when (command) {
+                "play_pause" -> if (player.isPlaying) player.pause() else player.play()
+                "play" -> player.play()
+                "stop" -> player.pause()
+                "next" -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                "previous" -> if (player.currentPosition > 3000) player.seekTo(0) else if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
+            }
+            return
+        }
         val keyCode = when (command) {
             "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
             "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
