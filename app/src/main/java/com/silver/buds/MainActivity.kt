@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
     private var autoVoiceEnabled = true
     private var microphonePermissionRequested = false
     private var notificationPermissionRequested = false
+    private var bluetoothPermissionRequested = false
     private var previousMusicVolume = -1
     private var localPlayer: ExoPlayer? = null
     private val localPlaylist = mutableListOf<android.net.Uri>()
@@ -134,7 +135,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         localPlayer = ExoPlayer.Builder(this).build()
-        checkBluetoothPermission()
         setContent {
             var isEnglish by remember { mutableStateOf(false) }
             BudsScreen(
@@ -162,14 +162,22 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         activityVisible = true
-        if (autoVoiceEnabled && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && speechRecognizer == null) {
-            startVoiceRecognition(pendingVoiceLanguage)
-            requestAudioLibraryPermission()
-        } else if (autoVoiceEnabled && !notificationPermissionRequested && !microphonePermissionRequested) {
-            requestStartupPermissions()
-        } else if (autoVoiceEnabled && !microphonePermissionRequested &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestMicrophonePermission()
+        if (autoVoiceEnabled) {
+            val needsBluetoothPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+            if (needsBluetoothPermission) {
+                if (!bluetoothPermissionRequested) {
+                    bluetoothPermissionRequested = true
+                    permissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                }
+            } else {
+                permissionGranted = true
+                requestStartupPermissions()
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+                    speechRecognizer == null) {
+                    startVoiceRecognition(pendingVoiceLanguage)
+                }
+            }
         }
         val filter = IntentFilter().apply {
             addAction(BluetoothDeviceAction.CONNECTED)
@@ -450,7 +458,7 @@ class MainActivity : ComponentActivity() {
             voiceStatus = "نام آهنگ یا خواننده را متوجه نشدم"
             return
         }
-        val tracks = mutableListOf<LocalTrack>()
+        val tracks = mutableListOf<Pair<Int, LocalTrack>>()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -479,7 +487,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (score > 0) {
                         val id = cursor.getLong(idCol)
-                        tracks.add(LocalTrack(ContentUris.withAppendedId(collection, id), title, artist))
+                        tracks.add(score to LocalTrack(ContentUris.withAppendedId(collection, id), title, artist))
                     }
                 }
             }
@@ -491,15 +499,16 @@ class MainActivity : ComponentActivity() {
             voiceStatus = "آهنگ «$query» در موسیقی‌های گوشی پیدا نشد"
             return
         }
+        val rankedTracks = tracks.sortedByDescending { it.first }.map { it.second }
         localPlaylist.clear()
-        localPlaylist.addAll(tracks.map { it.uri })
+        localPlaylist.addAll(rankedTracks.map { it.uri })
         localTrackIndex = 0
         localPlayer?.apply {
             setMediaItems(localPlaylist.map { MediaItem.fromUri(it) })
             prepare()
             play()
         }
-        val first = tracks.first()
+        val first = rankedTracks.first()
         voiceStatus = "در حال پخش: ${first.title} — ${first.artist} (از گوشی)"
     }
 
@@ -509,7 +518,10 @@ class MainActivity : ComponentActivity() {
             if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
                 permissionGranted = true
                 refreshPairedDevices()
-            } else permissionLauncher.launch(permission)
+            } else {
+                bluetoothPermissionRequested = true
+                permissionLauncher.launch(permission)
+            }
         } else {
             permissionGranted = true
             refreshPairedDevices()
