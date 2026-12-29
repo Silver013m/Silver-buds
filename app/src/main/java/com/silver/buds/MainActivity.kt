@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
         } else {
             voiceStatus = "اجازه میکروفون داده نشد؛ از تنظیمات گوشی آن را فعال کن"
         }
+        requestAudioLibraryPermission()
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -163,6 +164,7 @@ class MainActivity : ComponentActivity() {
         activityVisible = true
         if (autoVoiceEnabled && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && speechRecognizer == null) {
             startVoiceRecognition(pendingVoiceLanguage)
+            requestAudioLibraryPermission()
         } else if (autoVoiceEnabled && !notificationPermissionRequested && !microphonePermissionRequested) {
             requestStartupPermissions()
         } else if (autoVoiceEnabled && !microphonePermissionRequested &&
@@ -177,7 +179,6 @@ class MainActivity : ComponentActivity() {
             this, bluetoothReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED
         )
         if (permissionGranted) refreshPairedDevices()
-        if (!audioLibraryPermissionRequested) requestAudioLibraryPermission()
     }
 
     override fun onStop() {
@@ -216,6 +217,7 @@ class MainActivity : ComponentActivity() {
             if (activityVisible && speechRecognizer == null) {
                 startVoiceRecognition(pendingVoiceLanguage)
             }
+            requestAudioLibraryPermission()
             return
         }
         if (!microphonePermissionRequested) {
