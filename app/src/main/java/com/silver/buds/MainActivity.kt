@@ -23,6 +23,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.provider.Settings
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -155,6 +157,9 @@ class MainActivity : ComponentActivity() {
                 onMediaCommand = { command -> dispatchMediaCommand(command) },
                 voiceStatus = if (isEnglish) translateVoiceStatus(voiceStatus) else voiceStatus,
                 isListening = isListening,
+                onOpenAppSettings = {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                },
             )
         }
     }
@@ -617,6 +622,7 @@ private fun BudsScreen(
     onMediaCommand: (String) -> Unit,
     voiceStatus: String,
     isListening: Boolean,
+    onOpenAppSettings: () -> Unit,
 ) {
     val title = if (isEnglish) "SILVER BUDS" else "سیلور بادز"
     val pairedLabel = if (isEnglish) "Paired devices" else "دستگاه جفت‌شده"
@@ -703,6 +709,9 @@ private fun BudsScreen(
                         }
                         Text(micLabel, color = Cyan, fontSize = 12.sp)
                         Text(voiceStatus, color = Color.LightGray, fontSize = 12.sp)
+                        OutlinedButton(onClick = onOpenAppSettings) {
+                            Text(if (isEnglish) "Open app permission settings" else "تنظیم و فعال‌سازی مجوزها")
+                        }
                         Text(
                             if (isEnglish) "Say: pause, resume, next, previous, volume up/down, mute, or play [song name]" else "بگو: توقف، ادامه، بعدی، قبلی، صدا رو زیاد/کم کن، بی‌صدا یا پخش آهنگ [نام آهنگ]",
                             color = Color.Gray, fontSize = 11.sp
@@ -740,7 +749,7 @@ private fun BudsScreen(
                         Text(mediaHint, color = Color.LightGray, fontSize = 11.sp)
                     }
                 }
-                Text("SILVER BUDS • v0.7.0", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+                Text("SILVER BUDS • v0.7.1", color = Color.Gray, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
